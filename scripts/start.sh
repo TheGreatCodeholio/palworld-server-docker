@@ -37,30 +37,60 @@ if [ "$ServerInstalled" == 0 ] && [ "${UPDATE_ON_BOOT,,}" == true ]; then
     InstallServer
 fi
 
-STARTCOMMAND=("./PalServer.sh")
+if [ "${RUN_MODE,,}" = "windows" ]; then
+    WIN64_DIR="/palworld/Pal/Binaries/Win64"
+    SERVER_EXE="${WIN64_DIR}/PalServer-Win64-Shipping-Cmd.exe"
+    if [ ! -f "${SERVER_EXE}" ] && [ -f "${WIN64_DIR}/PalServer-Win64-Test.exe" ]; then
+        SERVER_EXE="${WIN64_DIR}/PalServer-Win64-Test.exe"
+    fi
+    fileExists "${SERVER_EXE}" || exit 1
+    isExecutable "${PROTON_DIR}/proton" || exit 1
 
-#Validate Installation
-if ! fileExists "${STARTCOMMAND[0]}"; then
-    LogError "Server Not Installed Properly"
-    exit 1
-fi
+    # Palworld picks up an existing world by its DedicatedServerName in
+    # GameUserSettings.ini matching a folder under Pal/Saved/SaveGames/0 - if
+    # WindowsServer's ini doesn't exist yet (first boot in this mode) it
+    # generates a random new name and silently starts a brand new world,
+    # orphaning any world migrated over from RUN_MODE=linux. Seed it from the
+    # LinuxServer config, which already has the right DedicatedServerName, so
+    # switching modes on an existing world resumes it instead.
+    win_config_dir="/palworld/Pal/Saved/Config/WindowsServer"
+    linux_config_ini="/palworld/Pal/Saved/Config/LinuxServer/GameUserSettings.ini"
+    if [ ! -f "${win_config_dir}/GameUserSettings.ini" ] && [ -f "${linux_config_ini}" ]; then
+        LogWarn "No WindowsServer GameUserSettings.ini yet - seeding it from LinuxServer's so DedicatedServerName keeps pointing at your existing world"
+        mkdir -p "${win_config_dir}"
+        cp "${linux_config_ini}" "${win_config_dir}/GameUserSettings.ini"
+    fi
 
-# Check if the architecture is arm64
-if [ "$architecture" == "arm64" ]; then
-    # create an arm64 version of ./PalServer.sh
+    /home/steam/server/install-ue4ss.sh || exit
 
-    cp ./PalServer.sh ./PalServer-arm64.sh
-    
-    sed -i "s|\(\"\$UE_PROJECT_ROOT\/Pal\/Binaries\/Linux\/PalServer-Linux-Shipping\" Pal \"\$@\"\)|LD_LIBRARY_PATH=/home/steam/steamcmd/linux64:\$LD_LIBRARY_PATH /usr/local/bin/box64 \1|" ./PalServer-arm64.sh
-    chmod +x ./PalServer-arm64.sh
-    STARTCOMMAND=("./PalServer-arm64.sh")
-fi
+    export SteamAppId=2394010
+    STARTCOMMAND=("${PROTON_DIR}/proton" "run" "${SERVER_EXE}")
+else
+    STARTCOMMAND=("./PalServer.sh")
 
-isReadable "${STARTCOMMAND[0]}" || exit
-if ! isExecutable "${STARTCOMMAND[0]}"; then
-    LogWarn "Attempt to make \"${STARTCOMMAND[0]}\" executable"
-    chmod +x "${STARTCOMMAND[0]}" || exit
-    isExecutable "${STARTCOMMAND[0]}" || exit
+    #Validate Installation
+    if ! fileExists "${STARTCOMMAND[0]}"; then
+        LogError "Server Not Installed Properly"
+        exit 1
+    fi
+
+    # Check if the architecture is arm64
+    if [ "$architecture" == "arm64" ]; then
+        # create an arm64 version of ./PalServer.sh
+
+        cp ./PalServer.sh ./PalServer-arm64.sh
+
+        sed -i "s|\(\"\$UE_PROJECT_ROOT\/Pal\/Binaries\/Linux\/PalServer-Linux-Shipping\" Pal \"\$@\"\)|LD_LIBRARY_PATH=/home/steam/steamcmd/linux64:\$LD_LIBRARY_PATH /usr/local/bin/box64 \1|" ./PalServer-arm64.sh
+        chmod +x ./PalServer-arm64.sh
+        STARTCOMMAND=("./PalServer-arm64.sh")
+    fi
+
+    isReadable "${STARTCOMMAND[0]}" || exit
+    if ! isExecutable "${STARTCOMMAND[0]}"; then
+        LogWarn "Attempt to make \"${STARTCOMMAND[0]}\" executable"
+        chmod +x "${STARTCOMMAND[0]}" || exit
+        isExecutable "${STARTCOMMAND[0]}" || exit
+    fi
 fi
 
 # Prepare Arguments
@@ -107,15 +137,23 @@ fi
 LogAction "Checking for available container updates"
 container_version_check
 
+if [ "${RUN_MODE,,}" = "windows" ]; then
+    bootstrap_settings_file="/palworld/Pal/Saved/Config/WindowsServer/PalWorldSettings.ini"
+else
+    bootstrap_settings_file="/palworld/Pal/Saved/Config/LinuxServer/PalWorldSettings.ini"
+fi
+
 if [ "${DISABLE_GENERATE_SETTINGS,,}" = true ]; then
   LogAction "GENERATING CONFIG"
   LogWarn "Env vars will not be applied due to DISABLE_GENERATE_SETTINGS being set to TRUE!"
 
   # shellcheck disable=SC2143
-  if [ ! "$(grep -s '[^[:space:]]' /palworld/Pal/Saved/Config/LinuxServer/PalWorldSettings.ini)" ]; then
+  if [ ! "$(grep -s '[^[:space:]]' "$bootstrap_settings_file")" ]; then
       LogAction "GENERATING CONFIG"
       # Server will generate all ini files after first run.
-      if [ "$architecture" == "arm64" ]; then
+      if [ "${RUN_MODE,,}" = "windows" ]; then
+          timeout --preserve-status 15s "${STARTCOMMAND[@]}" 1> /dev/null
+      elif [ "$architecture" == "arm64" ]; then
           timeout --preserve-status 15s ./PalServer-arm64.sh 1> /dev/null
       else
           timeout --preserve-status 15s ./PalServer.sh 1> /dev/null
@@ -123,7 +161,7 @@ if [ "${DISABLE_GENERATE_SETTINGS,,}" = true ]; then
 
       # Wait for shutdown
       sleep 5
-      cp /palworld/DefaultPalWorldSettings.ini /palworld/Pal/Saved/Config/LinuxServer/PalWorldSettings.ini
+      cp /palworld/DefaultPalWorldSettings.ini "$bootstrap_settings_file"
   fi
 else
   LogAction "GENERATING CONFIG"
@@ -145,7 +183,9 @@ if [ "${BACKUP_ENABLED,,}" = true ]; then
     supercronic -quiet -test -no-reap "/home/steam/server/crontab" || exit
 fi
 
-if [ "${AUTO_UPDATE_ENABLED,,}" = true ] && [ "${UPDATE_ON_BOOT}" = true ]; then
+if [ "${AUTO_UPDATE_ENABLED,,}" = true ] && [ "${RUN_MODE,,}" = "windows" ]; then
+    LogWarn "AUTO_UPDATE_ENABLED is not supported with RUN_MODE=windows (version tracking is Linux-depot-specific). UPDATE_ON_BOOT still updates on every container start."
+elif [ "${AUTO_UPDATE_ENABLED,,}" = true ] && [ "${UPDATE_ON_BOOT}" = true ]; then
     LogInfo "AUTO_UPDATE_ENABLED=${AUTO_UPDATE_ENABLED,,}"
     LogInfo "Adding cronjob for auto updating"
     echo "$AUTO_UPDATE_CRON_EXPRESSION bash /usr/local/bin/update" >> "/home/steam/server/crontab"

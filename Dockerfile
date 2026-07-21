@@ -44,6 +44,9 @@ ARG SUPERCRONIC_SHA1SUM_AMD64="5bcefed628e32adc08e32634db2d10e9230dbca0"
 ARG SUPERCRONIC_VERSION="0.2.46"
 ARG DEPOT_DOWNLOADER_VERSION="3.4.0"
 ARG KNOCK_VERSION="0.8.1"
+# GE-PROTON: Latest releases available at https://github.com/GloriousEggroll/proton-ge-custom/releases
+# Used for RUN_MODE=windows (Windows server binary + UE4SS mod support). amd64 only.
+ARG PROTON_VERSION="GE-Proton10-26"
 
 # update and install dependencies
 # hadolint ignore=DL3008
@@ -57,6 +60,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     netcat-traditional \
     unzip \
     libcap2-bin libpcap0.8 \
+    libfreetype6 \
     ca-certificates \
     python3 python3-venv python3-pip \
     && (apt-get install -y --no-install-recommends libicu76 || apt-get install -y --no-install-recommends libicu72 || apt-get install -y --no-install-recommends libicu67) \
@@ -101,6 +105,29 @@ RUN wget --progress=dot:giga https://github.com/Metalcape/knock/releases/downloa
     ln -s /usr/local/sbin/knockd /usr/sbin/knockd && \
     setcap cap_net_raw=ep /usr/local/sbin/knockd && \
     find /usr/lib -name 'libpcap.so.0.8' -execdir cp '{}' libpcap.so.1 \;
+
+# Install GE-Proton for RUN_MODE=windows (runs the Windows server binary so
+# UE4SS mods work; UE4SS has no Linux support). amd64 only - on arm64 this
+# would require an additional box64 emulation layer under Proton itself,
+# which is not supported here.
+ENV STEAM_COMPAT_CLIENT_INSTALL_PATH=/home/steam/.steam/steam \
+    STEAM_COMPAT_DATA_PATH=/home/steam/.steam/steam/steamapps/compatdata/2394010 \
+    PROTON_DIR=/home/steam/.steam/steam/compatibilitytools.d/${PROTON_VERSION} \
+    WINEDEBUG=-all \
+    RUN_MODE=linux \
+    ENABLE_UE4SS=true
+
+RUN case "${TARGETARCH}" in \
+        "amd64") \
+            mkdir -p "${STEAM_COMPAT_CLIENT_INSTALL_PATH}/compatibilitytools.d" "${STEAM_COMPAT_DATA_PATH}" && \
+            wget --progress=dot:giga "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/${PROTON_VERSION}/${PROTON_VERSION}.tar.gz" -O /tmp/proton.tar.gz && \
+            tar -xzf /tmp/proton.tar.gz -C "${STEAM_COMPAT_CLIENT_INSTALL_PATH}/compatibilitytools.d/" && \
+            rm /tmp/proton.tar.gz && \
+            cp -r "${PROTON_DIR}/files/share/default_pfx/." "${STEAM_COMPAT_DATA_PATH}/" && \
+            chown -R steam:steam /home/steam/.steam \
+            ;; \
+        *) echo "Skipping GE-Proton install on ${TARGETARCH} - RUN_MODE=windows is amd64-only" ;; \
+    esac
 
 # hadolint ignore=DL3044
 ENV HOME=/home/steam \
@@ -237,7 +264,7 @@ RUN touch rcon.yaml crontab && \
     chown steam:steam -R /home/steam/server
 
 HEALTHCHECK --start-period=5m \
-    CMD pgrep "PalServer-Linux" > /dev/null || exit 1
+    CMD /home/steam/server/healthcheck.sh || exit 1
 
 EXPOSE ${PORT} ${RCON_PORT}
 ENTRYPOINT ["/home/steam/server/init.sh"]

@@ -49,7 +49,7 @@ term_handler() {
 
     if ! shutdown_server; then
         # Does not save
-        kill -SIGTERM "$(pidof PalServer-Linux-Shipping)"
+        kill -SIGTERM "$(GetServerPid)"
     fi
 
     tail --pid="$killpid" -f 2>/dev/null

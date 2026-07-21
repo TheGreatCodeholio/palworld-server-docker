@@ -2,7 +2,11 @@
 # shellcheck source=scripts/helper_functions.sh
 source "/home/steam/server/helper_functions.sh"
 
-engine_file="/palworld/Pal/Saved/Config/LinuxServer/Engine.ini"
+if [ "${RUN_MODE,,}" = "windows" ]; then
+    engine_file="/palworld/Pal/Saved/Config/WindowsServer/Engine.ini"
+else
+    engine_file="/palworld/Pal/Saved/Config/LinuxServer/Engine.ini"
+fi
 engine_dir=$(dirname "$engine_file")
 
 mkdir -p "$engine_dir" || exit

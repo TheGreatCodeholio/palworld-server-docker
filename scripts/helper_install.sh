@@ -7,6 +7,13 @@ source "/home/steam/server/helper_functions.sh"
 # Returns 0 if game is installed
 # Returns 1 if game is not installed
 IsInstalled() {
+  if [ "${RUN_MODE,,}" = "windows" ]; then
+    if { [ -e /palworld/Pal/Binaries/Win64/PalServer-Win64-Shipping-Cmd.exe ] || [ -e /palworld/Pal/Binaries/Win64/PalServer-Win64-Test.exe ]; } \
+        && [ -e /palworld/steamapps/appmanifest_2394010.acf ]; then
+      return 0
+    fi
+    return 1
+  fi
   if  [ -e /palworld/PalServer.sh ] && [ -e /palworld/steamapps/appmanifest_2394010.acf ]; then
     return 0
   fi
@@ -172,6 +179,25 @@ InstallServer() {
     return 1
   }
 
+  # Windows server install for RUN_MODE=windows (required for UE4SS mods).
+  # +@sSteamCmdForcePlatformType windows makes steamcmd fetch the Windows
+  # depot automatically; unlike the Linux path there is no manual depot ID
+  # here, so TARGET_MANIFEST_ID pinning and DepotDownloader are not
+  # supported in windows mode.
+  UseSteamCmdWindows() {
+    local beta="${1}"
+    if [ "${beta}" == "beta" ]; then
+      if /home/steam/steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir "/palworld" +login anonymous +app_update 2394010 -beta insiderprogram validate +quit; then
+        return 0
+      fi
+    else
+      if /home/steam/steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir "/palworld" +login anonymous +app_update 2394010 validate +quit; then
+        return 0
+      fi
+    fi
+    return 1
+  }
+
   UseDepotDownloader() {
     local beta="${1}"
     local manifest="${2}"
@@ -192,6 +218,35 @@ InstallServer() {
     CreateACFFile "$manifest"
     rm -rf /palworld/.manifest
   }
+
+  if [ "${RUN_MODE,,}" = "windows" ]; then
+    if [ -n "${TARGET_MANIFEST_ID}" ]; then
+      LogError "TARGET_MANIFEST_ID is not supported with RUN_MODE=windows. Ignoring it and installing the latest version."
+    fi
+    if [ "${USE_DEPOT_DOWNLOADER}" == true ]; then
+      LogWarn "USE_DEPOT_DOWNLOADER is not supported with RUN_MODE=windows. Using SteamCMD instead."
+    fi
+
+    DiscordMessage "Install" "${DISCORD_PRE_UPDATE_BOOT_MESSAGE}" "in-progress" "${DISCORD_PRE_UPDATE_BOOT_MESSAGE_ENABLED}" "${DISCORD_PRE_UPDATE_BOOT_MESSAGE_URL}"
+
+    LogWarn "Downloading Windows server files with SteamCMD (RUN_MODE=windows)"
+    WarmupSteamCMD
+
+    local beta=""
+    if [ "${INSTALL_BETA_INSIDER}" == true ]; then
+      LogWarn "Installing latest beta version"
+      beta="beta"
+    fi
+
+    if ! UseSteamCmdWindows "${beta}"; then
+      LogError "Failed to install Windows server files via SteamCMD."
+      DiscordMessage "Install" "Failed to install Windows server files via SteamCMD." "failure"
+      return 2
+    fi
+
+    DiscordMessage "Install" "${DISCORD_POST_UPDATE_BOOT_MESSAGE}" "success" "${DISCORD_POST_UPDATE_BOOT_MESSAGE_ENABLED}" "${DISCORD_POST_UPDATE_BOOT_MESSAGE_URL}"
+    return
+  fi
 
   if [ -z "${TARGET_MANIFEST_ID}" ]; then
     DiscordMessage "Install" "${DISCORD_PRE_UPDATE_BOOT_MESSAGE}" "in-progress" "${DISCORD_PRE_UPDATE_BOOT_MESSAGE_ENABLED}" "${DISCORD_PRE_UPDATE_BOOT_MESSAGE_URL}"

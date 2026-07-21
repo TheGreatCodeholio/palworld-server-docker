@@ -95,6 +95,23 @@ isTrue() {
     return 1
 }
 
+# Returns the process-name pattern that matches the running Palworld game
+# process. RUN_MODE=windows runs PalServer-Win64-Shipping-Cmd.exe under
+# Proton instead of the native PalServer-Linux-Shipping binary.
+ServerProcessPattern() {
+    if [ "${RUN_MODE,,}" = "windows" ]; then
+        echo "PalServer-Win64"
+    else
+        echo "PalServer-Linux"
+    fi
+}
+
+# Returns the PID of the running Palworld server process (first match).
+# Outputs nothing if it is not running.
+GetServerPid() {
+    pgrep -f "$(ServerProcessPattern)" | head -n 1
+}
+
 PlayerLogging_isEnabled() {
     isTrue "${ENABLE_PLAYER_LOGGING}" && [[ "${PLAYER_LOGGING_POLL_PERIOD}" =~ ^[0-9]+$ ]] && { isTrue "${REST_API_ENABLED}" || isTrue "${RCON_ENABLED}"; }
 }

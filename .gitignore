@@ -1,5 +1,7 @@
 palworld
 .idea
+reference-proton
+.claude
 !charts/*
 values*.yaml
 .env
