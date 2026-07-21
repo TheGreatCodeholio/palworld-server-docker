@@ -73,6 +73,13 @@ To switch:
    `.../WindowsServer/PalWorldSettings.ini`). The container regenerates the
    Windows one from your environment variables on boot, same as it always
    has for Linux.
+4. Palworld matches an existing world by `DedicatedServerName` in
+   `GameUserSettings.ini` pointing at your save's folder name under
+   `Pal/Saved/SaveGames/0/` — without it, it silently creates a new empty
+   world instead of resuming yours. On first `RUN_MODE=windows` boot the
+   container seeds `Config/WindowsServer/GameUserSettings.ini` from your
+   existing `Config/LinuxServer` one so this keeps pointing at the right
+   world automatically.
 
 ## Known limitations
 

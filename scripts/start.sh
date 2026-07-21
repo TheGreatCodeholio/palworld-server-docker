@@ -64,6 +64,13 @@ if [ "${RUN_MODE,,}" = "windows" ]; then
     /home/steam/server/install-ue4ss.sh || exit
 
     export SteamAppId=2394010
+    if isTrue "${ENABLE_UE4SS}"; then
+        # Wine's builtin dwmapi.dll stub otherwise wins over UE4SS's proxy
+        # DLL of the same name, so UE4SS never actually loads. Confirmed by
+        # a UE4SS maintainer and reproduced by multiple users:
+        # https://github.com/UE4SS-RE/RE-UE4SS/issues/1189
+        export WINEDLLOVERRIDES="dwmapi.dll=n,b"
+    fi
     STARTCOMMAND=("${PROTON_DIR}/proton" "run" "${SERVER_EXE}")
 else
     STARTCOMMAND=("./PalServer.sh")
